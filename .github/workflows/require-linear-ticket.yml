@@ -1,0 +1,82 @@
+# Every PR must be tied to a Linear issue. Passes when a Linear key (ENG-123) or a
+# linear.app link is in the title, body or branch name. Bot authors (for example
+# Dependabot) pass; there is no label bypass. Never creates tickets.
+#
+# Self-contained copy of teamnebula-ai/.github actions/require-linear-ticket (check.js),
+# because a public repo cannot call workflows in that private repo. Keep in sync with it.
+# The job name reproduces the reusable caller's check name exactly:
+# "linear-ticket / Linear ticket", which the org ruleset requires.
+# It reads only PR metadata from the event and never checks out PR code.
+name: Require Linear ticket
+
+on:
+  pull_request_target:
+    types: [opened, edited, synchronize, reopened, ready_for_review, labeled, unlabeled]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  linear-ticket:
+    name: linear-ticket / Linear ticket
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Check the pull request for a Linear ticket
+        uses: actions/github-script@v7
+        env:
+          LINEAR_PREFIXES: "ENG,RIV,NWC,TMN,TMNC,TMNS,TMNO,TMNM"
+          # >>> exemptions (apply_variant.sh) >>>
+          EXEMPT_BOTS: "true"
+          SKIP_LABEL: ""
+          # <<< exemptions <<<
+        with:
+          script: |
+            const pr = context.payload.pull_request;
+            if (!pr) { core.setFailed("This check only runs on pull request events."); return; }
+            const MARK = "<!-- require-linear-ticket -->";
+            const prefixes = (process.env.LINEAR_PREFIXES || "").split(",").map((s) => s.trim().toUpperCase()).filter(Boolean);
+            const exemptBots = (process.env.EXEMPT_BOTS || "true").toLowerCase() !== "false";
+            const skipLabel = (process.env.SKIP_LABEL || "").trim();
+            const author = String((pr.user && pr.user.login) || "");
+            const labels = (pr.labels || []).map((l) => String(l.name).toLowerCase());
+            const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+            function evaluate() {
+              if (author && exemptBots && author.toLowerCase().endsWith("[bot]")) return { ok: true, reason: `bot author ${author} is exempt` };
+              if (skipLabel && labels.includes(skipLabel.toLowerCase())) return { ok: true, reason: `label "${skipLabel}" marks this PR as deliberately ticketless` };
+              if (prefixes.length === 0) return { ok: false, reason: "no Linear team prefixes configured" };
+              const group = prefixes.map(esc).join("|");
+              const keyRe = new RegExp(`\\b(?:${group})-\\d+\\b`, "i");
+              const urlRe = new RegExp(`linear\\.app/[\\w-]+/issue/((?:${group})-\\d+)\\b`, "i");
+              for (const [where, text] of [["title", pr.title], ["body", pr.body], ["branch", pr.head && pr.head.ref]]) {
+                const value = String(text || "");
+                if (!value) continue;
+                const url = where !== "branch" ? value.match(urlRe) : null;
+                if (url) return { ok: true, reason: `linear.app link in ${where}`, key: url[1].toUpperCase() };
+                const key = value.match(keyRe);
+                if (key) return { ok: true, reason: `Linear key in ${where}`, key: key[0].toUpperCase() };
+              }
+              return { ok: false, reason: `no Linear key (${prefixes.join(", ")}) in the title, body or branch name` };
+            }
+            const result = evaluate();
+            const issue = { owner: context.repo.owner, repo: context.repo.repo, issue_number: pr.number };
+            const comments = await github.paginate(github.rest.issues.listComments, { ...issue, per_page: 100 });
+            const own = comments.find((c) => c.user && c.user.login === "github-actions[bot]" && typeof c.body === "string" && c.body.includes(MARK));
+            if (result.ok) {
+              core.info(`pass: ${result.reason}${result.key ? ` (${result.key})` : ""}`);
+              if (own && !own.body.includes("Linear ticket found")) {
+                const tie = result.key ? `Tied to ${result.key} (${result.reason}).` : `Resolved: ${result.reason}.`;
+                await github.rest.issues.updateComment({ ...issue, comment_id: own.id, body: `${MARK}\n**Linear ticket found.** ${tie}` });
+              }
+              return;
+            }
+            const ex = `${prefixes[0] || "ENG"}-123`;
+            const body = [MARK, "**Linear ticket required**", "",
+              "This PR is not tied to a Linear issue. Every PR needs one. Add a line to the description, or put the key in the title:", "",
+              "```", `Refs ${ex}      attaches the PR, issue keeps its state`, `Closes ${ex}    attaches the PR, issue moves to Done on merge`, "```", "",
+              "Use an existing issue. Do not create one just for the PR.", "",
+              "The check re-runs when the description or title is edited."].join("\n");
+            if (own) { if (own.body !== body) await github.rest.issues.updateComment({ ...issue, comment_id: own.id, body }); }
+            else await github.rest.issues.createComment({ ...issue, body });
+            core.setFailed(`Linear ticket required: ${result.reason}.`);
