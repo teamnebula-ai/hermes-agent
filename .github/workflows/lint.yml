@@ -33,7 +33,7 @@ concurrency:
 jobs:
   lint-diff:
     name: ruff + ty diff
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.CI_RUNNER_LABEL || 'nebos-spot' }}
     timeout-minutes: 10
     steps:
       - name: Checkout code
@@ -163,7 +163,7 @@ jobs:
     # ``lint-diff`` job above runs independently so reviewers still get
     # the diff comment even when enforcement fails.
     name: ruff enforcement (blocking)
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.CI_RUNNER_LABEL || 'nebos-spot' }}
     timeout-minutes: 5
     steps:
       - name: Checkout code
@@ -187,7 +187,7 @@ jobs:
     # shebang scripts via subprocess, bare open() without encoding=, etc.
     # See scripts/check-windows-footguns.py for the full rule list.
     name: Windows footguns (blocking)
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.CI_RUNNER_LABEL || 'nebos-spot' }}
     timeout-minutes: 5
     steps:
       - name: Checkout code
@@ -195,8 +195,17 @@ jobs:
 
       - name: Set up Python
         uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v5
+        if: ${{ !startsWith(runner.name, 'nebos-ci-runner') }}
         with:
           python-version: "3.11"
 
+      - name: Install Python on the NebOS runner image
+        if: ${{ startsWith(runner.name, 'nebos-ci-runner') }}
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends python3 python3-venv python3-pip python3-dev
+          sudo ln -sfn "$(command -v python3)" /usr/local/bin/python
+          if command -v pip3 >/dev/null; then sudo ln -sfn "$(command -v pip3)" /usr/local/bin/pip; fi
+          python3 --version
       - name: Run footgun checker
         run: python scripts/check-windows-footguns.py --all
