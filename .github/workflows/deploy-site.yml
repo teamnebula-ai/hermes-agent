@@ -28,14 +28,14 @@ jobs:
     # a skills-index PR that doesn't touch website/** paths and so
     # doesn't auto-deploy via the deploy-docs path.
     if: github.event_name == 'release' || github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.DEPLOY_RUNNER_LABEL || 'nebos' }}
     steps:
       - name: Trigger Vercel Deploy
         run: curl -X POST "${{ secrets.VERCEL_DEPLOY_HOOK }}"
 
   deploy-docs:
     if: github.repository == 'NousResearch/hermes-agent'
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.DEPLOY_RUNNER_LABEL || 'nebos' }}
     environment:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url }}
@@ -49,9 +49,18 @@ jobs:
           cache-dependency-path: website/package-lock.json
 
       - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405  # v6.2.0
+        if: ${{ !startsWith(runner.name, 'nebos-ci-runner') }}
         with:
           python-version: '3.11'
 
+      - name: Install Python on the NebOS runner image
+        if: ${{ startsWith(runner.name, 'nebos-ci-runner') }}
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends python3 python3-venv python3-pip python3-dev
+          sudo ln -sfn "$(command -v python3)" /usr/local/bin/python
+          if command -v pip3 >/dev/null; then sudo ln -sfn "$(command -v pip3)" /usr/local/bin/pip; fi
+          python3 --version
       - name: Install PyYAML for skill extraction
         run: pip install pyyaml==6.0.2 httpx==0.28.1
 

@@ -25,7 +25,7 @@ concurrency:
 jobs:
   build:
     name: Build distribution 📦
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.DEPLOY_RUNNER_LABEL || 'nebos' }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
         with:
@@ -44,11 +44,21 @@ jobs:
 
       - name: Set up Python
         uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405  # v6.2.0
+        if: ${{ !startsWith(runner.name, 'nebos-ci-runner') }}
         with:
           python-version: '3.13'
 
       - name: Install uv
         uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6
+
+      - name: Install Python 3.13 on the NebOS runner image
+        if: ${{ startsWith(runner.name, 'nebos-ci-runner') }}
+        run: |
+          set -euo pipefail
+          uv python install 3.13
+          bin="$(dirname "$(uv python find 3.13)")"
+          echo "$bin" >> "$GITHUB_PATH"
+          "$bin/python" --version
 
       - name: Set up Node.js
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4
@@ -89,7 +99,7 @@ jobs:
   publish:
     name: Publish to PyPI
     needs: build
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.DEPLOY_RUNNER_LABEL || 'nebos' }}
     environment:
       name: pypi
       url: https://pypi.org/p/hermes-agent
@@ -114,7 +124,7 @@ jobs:
     # and workflow_dispatch won't have a matching release to attach to.
     if: startsWith(github.ref, 'refs/tags/')
     needs: publish
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.DEPLOY_RUNNER_LABEL || 'nebos' }}
     permissions:
       contents: write   # attach assets to the existing release
       id-token: write   # sigstore signing

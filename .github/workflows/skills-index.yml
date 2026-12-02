@@ -19,14 +19,23 @@ jobs:
   build-index:
     # Only run on the upstream repository, not on forks
     if: github.repository == 'NousResearch/hermes-agent'
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.CI_RUNNER_LABEL || 'nebos-spot' }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
 
       - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405  # v6.2.0
+        if: ${{ !startsWith(runner.name, 'nebos-ci-runner') }}
         with:
           python-version: '3.11'
 
+      - name: Install Python on the NebOS runner image
+        if: ${{ startsWith(runner.name, 'nebos-ci-runner') }}
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends python3 python3-venv python3-pip python3-dev
+          sudo ln -sfn "$(command -v python3)" /usr/local/bin/python
+          if command -v pip3 >/dev/null; then sudo ln -sfn "$(command -v pip3)" /usr/local/bin/pip; fi
+          python3 --version
       - name: Install dependencies
         run: pip install httpx==0.28.1 pyyaml==6.0.2
 
@@ -48,7 +57,7 @@ jobs:
   trigger-deploy:
     needs: build-index
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.CI_RUNNER_LABEL || 'nebos-spot' }}
     steps:
       - name: Trigger Deploy Site workflow
         env:
